@@ -3,7 +3,7 @@ import { expect } from "chai";
 import { ethers, upgrades } from "hardhat";
 import { GetPublicKeyCommand, SignCommand, KMSClient } from "@aws-sdk/client-kms";
 import type { SigningKey } from "ethers";
-import { KmsSigner, decodeDerSignature, normalizeS, explainKmsError } from "../scripts/signers/KmsSigner";
+import { KmsSigner, decodeDerSignature, explainKmsError } from "../scripts/signers/KmsSigner";
 
 const SECP256K1_N = BigInt("0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141");
 
@@ -99,15 +99,40 @@ describe("KmsSigner", function () {
 			expect(() => decodeDerSignature(Buffer.from([0x31, 0x02, 0x02, 0x01, 0x01]))).to.throw("not a DER SEQUENCE");
 
 			expect(() => decodeDerSignature(Buffer.concat([derSignature(1n, 1n), Buffer.from([0x00])]))).to.throw("trailing bytes");
-		});
-	});
 
-	describe("EIP-2 low-s normalisation", function () {
-		it("folds high-s values into the lower half of the curve order", async function () {
-			expect(normalizeS(1n)).to.equal(1n);
-			expect(normalizeS(SECP256K1_N / 2n)).to.equal(SECP256K1_N / 2n);
-			expect(normalizeS(SECP256K1_N - 1n)).to.equal(1n);
-			expect(normalizeS(SECP256K1_N / 2n + 1n)).to.equal(SECP256K1_N - (SECP256K1_N / 2n + 1n));
+			expect(() => decodeDerSignature(Buffer.alloc(0))).to.throw("not a DER SEQUENCE");
+		});
+
+		it("rejects r or s outside [1, N-1]", async function () {
+			const cases: [bigint, bigint][] = [
+				[0n, 1n],
+				[1n, 0n],
+				[SECP256K1_N, 1n],
+				[1n, SECP256K1_N + 1n],
+				[1n << 256n, 1n]
+			];
+
+			for (const [r, s] of cases) {
+				expect(() => decodeDerSignature(derSignature(r, s))).to.throw("outside the secp256k1 group order");
+			}
+		});
+
+		it("rejects a negative DER INTEGER instead of reading it as unsigned", async function () {
+			// 0xff without the 0x00 pad is -1 in DER, not 255.
+			const negativeR = Buffer.from([0x30, 0x06, 0x02, 0x01, 0xff, 0x02, 0x01, 0x01]);
+
+			expect(() => decodeDerSignature(negativeR)).to.throw("negative");
+		});
+
+		it("rejects lengths that run past the end of the response", async function () {
+			// Each SEQUENCE length is consistent with the buffer; the INTEGER inside is not.
+			const truncatedR = Buffer.from([0x30, 0x03, 0x02, 0x05, 0x01]);
+			const emptyR = Buffer.from([0x30, 0x05, 0x02, 0x00, 0x02, 0x01, 0x01]);
+			const longFormLength = Buffer.from([0x30, 0x82, 0x00, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01]);
+
+			expect(() => decodeDerSignature(truncatedR)).to.throw("invalid DER length");
+			expect(() => decodeDerSignature(emptyR)).to.throw("invalid DER length");
+			expect(() => decodeDerSignature(longFormLength)).to.throw("unsupported DER length");
 		});
 	});
 

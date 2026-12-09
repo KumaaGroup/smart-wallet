@@ -151,8 +151,8 @@ export class KmsSigner extends AbstractSigner {
 	 *
 	 * Three corrections are needed on top of the raw KMS response:
 	 *   1. KMS returns the signature DER-encoded; r and s must be unpacked.
-	 *   2. KMS may return a high-s value. Ethereum rejects those (EIP-2), so s
-	 *      is folded into the lower half of the curve order when necessary.
+	 *   2. KMS may return a high-s value. Ethereum rejects those (EIP-2), so the
+	 *      signature is replaced by its canonical (low-s) form when necessary.
 	 *   3. KMS does not return a recovery id, so both candidates are tried and
 	 *      the one recovering to this key's address is kept.
 	 */
@@ -174,10 +174,10 @@ export class KmsSigner extends AbstractSigner {
 
 		const { r, s } = decodeDerSignature(Buffer.from(der));
 		const address = await this.getAddress();
-		const lowS = toHex32(normalizeS(s));
+		const canonical = Signature.from({ r: toHex32(r), s: toHex32(s), v: 27 }).getCanonical();
 
 		for (const v of [27, 28]) {
-			const candidate = Signature.from({ r: toHex32(r), s: lowS, v });
+			const candidate = Signature.from({ r: canonical.r, s: canonical.s, v });
 
 			if (recoverAddress(digest, candidate).toLowerCase() === address.toLowerCase()) {
 				return candidate;
@@ -197,11 +197,6 @@ const SECP256K1_N = BigInt("0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbf
  * The 65-byte uncompressed point follows it, for 88 bytes in total.
  */
 const SECP256K1_SPKI_PREFIX = Buffer.from("3056301006072a8648ce3d020106052b8104000a034200", "hex");
-
-/** EIP-2: only the lower half of the order is a canonical signature. */
-export function normalizeS(s: bigint): bigint {
-	return s > SECP256K1_N / 2n ? SECP256K1_N - s : s;
-}
 
 function toHex32(value: bigint): string {
 	return "0x" + value.toString(16).padStart(64, "0");
@@ -223,17 +218,15 @@ export function decodeDerSignature(der: Buffer): { r: bigint; s: bigint } {
 			return first;
 		}
 
-		const byteCount = first & 0x7f;
-		let length = 0;
-
-		for (let i = 0; i < byteCount; i++) {
-			length = (length << 8) | der[offset++];
+		// A secp256k1 signature is at most 72 bytes, so only the one-byte long form can occur.
+		if (first !== 0x81 || offset >= der.length) {
+			throw new Error("KMS signature has an unsupported DER length");
 		}
 
-		return length;
+		return der[offset++];
 	};
 
-	if (der[offset++] !== 0x30) {
+	if (der.length === 0 || der[offset++] !== 0x30) {
 		throw new Error("KMS signature is not a DER SEQUENCE");
 	}
 
@@ -249,10 +242,25 @@ export function decodeDerSignature(der: Buffer): { r: bigint; s: bigint } {
 		}
 
 		const length = readLength();
+
+		if (length === 0 || offset + length > der.length) {
+			throw new Error("KMS signature component has an invalid DER length");
+		}
+
 		const value = der.subarray(offset, offset + length);
 		offset += length;
 
-		return BigInt("0x" + value.toString("hex"));
+		if (value[0] & 0x80) {
+			throw new Error("KMS signature component is negative");
+		}
+
+		const integer = BigInt("0x" + value.toString("hex"));
+
+		if (integer === 0n || integer >= SECP256K1_N) {
+			throw new Error("KMS signature component is outside the secp256k1 group order");
+		}
+
+		return integer;
 	};
 
 	const r = readInteger();
