@@ -7,9 +7,9 @@
 
 Two read-only helpers support them — neither signs or sends anything:
 
-| Purpose | Script | npm script |
-| --- | --- | --- |
-| Preflight the deploy configuration | [`scripts/doctor.ts`](../scripts/doctor.ts) | `doctor` |
+| Purpose                                   | Script                                              | npm script    |
+| ----------------------------------------- | --------------------------------------------------- | ------------- |
+| Preflight the deploy configuration        | [`scripts/doctor.ts`](../scripts/doctor.ts)         | `doctor`      |
 | Print the address behind `AWS_KMS_KEY_ID` | [`scripts/kmsAddress.ts`](../scripts/kmsAddress.ts) | `kms:address` |
 
 Every script takes the network as an argument: `npm run <script> -- <network>` (`localhost`, `sepolia`, `amoy`, `mainnet`, `polygon`).
