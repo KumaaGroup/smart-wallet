@@ -3,6 +3,7 @@
 | Stack | Deploys | Script | npm script |
 | --- | --- | --- | --- |
 | Token factory | `CurrencyToken` implementation + `TokenFactory` behind a transparent proxy | [`scripts/deployTokenFactory.ts`](../scripts/deployTokenFactory.ts) | `deploy:tokenFactory` |
+| Currency tokens | One `CurrencyToken` per symbol, through an existing `TokenFactory` | [`scripts/deployTokens.ts`](../scripts/deployTokens.ts) | `deploy:tokens` |
 | Wallet factory | `SmartWalletFactoryV1`, unproxied | [`scripts/deploySmartWalletFactory.ts`](../scripts/deploySmartWalletFactory.ts) | `deploy:smartWalletFactory` |
 
 Two read-only helpers support them — neither signs or sends anything:
@@ -18,7 +19,7 @@ The wallet script deploys `SmartWalletFactoryV1` from [`contracts/SmartWalletV1/
 
 ## Signing modes
 
-Both scripts resolve their signer through [`scripts/signers/getDeployer.ts`](../scripts/signers/getDeployer.ts).
+Every deploy script resolves its signer through [`scripts/signers/getDeployer.ts`](../scripts/signers/getDeployer.ts).
 
 | Mode      | `DEPLOYER_SIGNER` | Key lives in             | Use for                  |
 | --------- | ----------------- | ------------------------ | ------------------------ |
@@ -27,7 +28,7 @@ Both scripts resolve their signer through [`scripts/signers/getDeployer.ts`](../
 
 There is no fallback between them: a mistyped KMS variable fails the deploy rather than quietly signing with a raw key. Deploying to chain 1 or 137 with `local` is refused unless `ALLOW_RAW_KEY_ON_MAINNET=true` — a speed bump, not a security control.
 
-Both scripts print the signing source, address, chain id and balance before sending anything.
+Every deploy script prints the signing source, address, chain id and balance before sending anything.
 
 ## Environment variables
 
@@ -42,6 +43,8 @@ Both scripts print the signing source, address, chain id and balance before send
 | `AWS_REGION`               | kms           | Only if the profile sets no region            |
 | `FACTORY_ADMIN_ADDRESS`    | token factory | Granted `DEFAULT_ADMIN_ROLE` + `PAUSER_ROLE`. |
 | `TOKEN_DEPLOYER_ADDRESS`   | token factory | Granted `DEPLOYER_ROLE`.                      |
+| `TOKEN_FACTORY_ADDRESS`    | tokens        | `TokenFactory` proxy that deploys the tokens  |
+| `TOKEN_SYMBOLS`            | tokens        | Comma-separated symbols, e.g. `cfEUR,cfUSD`   |
 | `ETHERSCAN_API_KEY`        | verifying     | Used by every `verify:*` script               |
 | `DOCTOR_TIMEOUT_MS`        | preflight     | Per-check timeout, default `15000`            |
 
@@ -175,6 +178,26 @@ Before sending it estimates gas, adds 10%, prices it at the node's `maxFeePerGas
 The wallets it creates are plain `SmartWalletV1` contracts — CREATE2 from a caller-supplied salt, `Ownable2Step` + `ReentrancyGuard`, not proxies and not upgradeable. `createWallet` calls `transferOwnership`, which under `Ownable2Step` only sets a _pending_ owner, so the caller must follow up with `acceptOwnership()`. See [`contracts/SmartWalletV1/`](../contracts/SmartWalletV1/).
 
 Record all printed addresses.
+
+**`deploy:tokens`**
+
+One `deployToken` transaction per symbol in `TOKEN_SYMBOLS`, in order, on the factory at `TOKEN_FACTORY_ADDRESS`. Each token has 6 decimals, its name is its symbol, and 1,000,000,000 tokens are minted to the signer, which also becomes the token's owner. The script prints each token's address.
+
+Before sending anything it checks that the signer holds `DEPLOYER_ROLE`, that the factory is not paused, and that no symbol is already registered: a symbol can be registered only once, so a symbol taken by an earlier run, or by another feature's token, stops the whole run. If a run stopped partway, remove the symbols it already deployed and run it again.
+
+To deploy tokens into the platform's admin wallet, sign with the backend's blockchain KMS key (`KMS_BLOCKCHAIN_KEY_ID` in the platform's `workers.env`), which already holds `DEPLOYER_ROLE`:
+
+```bash
+export DEPLOYER_SIGNER=kms
+export AWS_KMS_KEY_ID=<backend blockchain key arn>
+export TOKEN_FACTORY_ADDRESS=0x<token factory proxy>
+export TOKEN_SYMBOLS=cfEUR,cfUSD
+
+npm run kms:address -- amoy   # must print the admin wallet address
+npm run deploy:tokens -- amoy
+```
+
+The platform worker sends from the same wallet, so run it while no crypto payment transaction is in flight: two senders using the wallet at once compete for its nonce.
 
 ## Verifying
 

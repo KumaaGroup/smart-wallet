@@ -12,6 +12,7 @@
     "security": "npm run lint:sol && npm run slither",
     "deploy:smartWalletFactory": "npx hardhat run scripts/deploySmartWalletFactory.ts --network",
     "deploy:tokenFactory": "npx hardhat run scripts/deployTokenFactory.ts --network",
+    "deploy:tokens": "npx hardhat run scripts/deployTokens.ts --network",
     "verify:factory": "npx hardhat verify --contract contracts/SmartWalletV1/SmartWalletFactory.sol:SmartWalletFactoryV1 --network",
     "verify:tokenFactory": "npx hardhat verify --contract contracts/TokenFactory/TokenFactory.sol:TokenFactory --network",
     "verify:currencyTokenImplementation": "npx hardhat verify --contract contracts/TokenFactory/CurrencyToken.sol:CurrencyToken --network",
